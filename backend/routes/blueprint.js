@@ -428,7 +428,7 @@ async function ensureSpecialCards(uid, buckets) {
       else {
         const spot = await firstLayerSpot(uid, buckets);
         if (!spot) continue;
-        emi = await insert({ ...spot, kind: 'goal', name: `${m.title || 'Loan'} EMI`.slice(0, 80), special_kind: 'loan_emi', master_id: m.id, is_emi: true,
+        emi = await insert({ ...spot, kind: 'goal', name: (/\bemi\s*$/i.test(String(m.title || '')) ? String(m.title) : `${m.title || 'Loan'} EMI`).slice(0, 80), special_kind: 'loan_emi', master_id: m.id, is_emi: true,
           target_amount: num(m.amount) || 0, recurrence: 'monthly', recurrence_day: m.due_day || 5, cycle_start: new Date().toISOString().slice(0, 10) });
       }
       flag(key);

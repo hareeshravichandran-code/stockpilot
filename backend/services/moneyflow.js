@@ -32,7 +32,8 @@ const MASTER_GROUP = {
 };
 const PALETTE = ['#b8551f', '#2f4577', '#964062', '#2d6b6b', '#c98a12', '#5f7f1f', '#5d3b78', '#a82c2c', '#8a5a2b', '#3f7d6a'];
 const colorFor = (id, c) => (c && !/^#?(b9ad97|8a7d6a|999|ccc)/i.test(c) ? c : PALETTE[[...String(id)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % PALETTE.length]);
-const SUB_CATS = new Set(['ott', 'gym', 'gaming', 'club_membership', 'sports_club', 'yoga', 'p_membership', 'broadband', 'dth_cable', 'mobile_postpaid']);
+const SUB_CATS = new Set(['ott', 'gym', 'gaming', 'club_membership', 'sports_club', 'yoga', 'p_membership', 'broadband', 'dth_cable', 'mobile_postpaid',
+  'p_subs', 'subs_music', 'subs_domain', 'subs_software', 'subs_ai', 'subs_cloud', 'subs_news']);
 
 async function loadCategories(uid) {
   const { data } = await supabase.from('expense_categories').select('id, name, type, color, parent_id, user_id, is_deleted')
@@ -81,7 +82,18 @@ function clean(rows, userName) {
       && (bankOf(x.sms_sender) !== bankOf(d.sms_sender) || (x.account_last4 && d.account_last4 && x.account_last4 !== d.account_last4)));
     if (c) { d._skip = 'transfer'; c._skip = 'transfer'; transfers += 2; }
   }
-  // Same amount + direction from the same bank within 36h, one of them without a reference / generic type → duplicate notice
+  dups = markDuplicates(rows);
+  return { dups, transfers };
+}
+
+/**
+ * Banks often send the same debit SMS again (HDFC repeats loan EMI alerts minutes or hours later).
+ * Same amount + direction from the same bank within 36h, one of them without a reference / generic type
+ * -> the later notice is a duplicate (_skip = 'duplicate'). A pair the user marked 'separate' is kept.
+ * rows must be sorted by date_time. Returns how many were marked.
+ */
+function markDuplicates(rows) {
+  let dups = 0;
   for (let i = 0; i < rows.length; i++) {
     const a = rows[i];
     if (a._skip) continue;
@@ -91,11 +103,12 @@ function clean(rows, userName) {
       if (b._skip || b.type !== a.type || num(b.amount) !== num(a.amount) || num(a.amount) < 200) continue;
       if (bankOf(a.sms_sender) !== bankOf(b.sms_sender)) continue;
       if (a.reference_no && b.reference_no && a.reference_no !== b.reference_no) continue;   // two real payments
+      if (a.dup_state === 'separate' || b.dup_state === 'separate') continue;               // the user said these are two payments
       const generic = (t) => !t.merchant || t.payment_type === 'OTHER' || !t.reference_no;
       if (generic(a) || generic(b)) { (generic(b) ? b : a)._skip = 'duplicate'; dups++; if (a._skip) break; }
     }
   }
-  return { dups, transfers };
+  return dups;
 }
 
 function classify(t, cats, ruleCat, masterKind) {
@@ -129,7 +142,7 @@ async function monthFlow(uid, month, opts = {}) {
   const to = monthStartMs(addMonths(month, 1));
   const [txns, cats, ruleCat, { data: ms }, { data: me }] = await Promise.all([
     // 7 months can pass Supabase's 1000-row cap: page through all of them
-    require('./allRows').allRows(() => supabase.from('expense_transactions').select('id, amount, type, category_id, merchant, date_time, sms_sender, payment_type, reference_no, account_last4, master_id, signals, merchant_tok, merchant_key')
+    require('./allRows').allRows(() => supabase.from('expense_transactions').select('id, amount, type, category_id, merchant, date_time, sms_sender, payment_type, reference_no, account_last4, master_id, signals, merchant_tok, merchant_key, dup_state')
       .eq('user_id', uid).eq('is_deleted', false).gte('date_time', from - 2 * 864e5).lt('date_time', to + 2 * 864e5).order('date_time').order('id'), 20000),
     loadCategories(uid),
     loadRules(uid),
@@ -240,4 +253,4 @@ async function monthFlow(uid, month, opts = {}) {
   };
 }
 
-module.exports = { monthFlow, clean, classify };
+module.exports = { monthFlow, clean, classify, markDuplicates };

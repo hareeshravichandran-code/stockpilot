@@ -60,7 +60,12 @@ function makeDb() {
     lte(c, v) { this.f.push(r => r[c] <= v); return this; }
     in(c, vs) { const s = (vs || []).map(String); this.f.push(r => s.includes(String(r[c]))); return this; }
     is(c, v) { this.f.push(r => (v === null ? r[c] == null : r[c] === v)); return this; }
-    not(c, op, v) { if (op !== 'is' || v !== null) throw new Error('fake not(): only is null'); this.f.push(r => r[c] != null); return this; }
+    not(c, op, v) {
+      if (op === 'is' && v === null) { this.f.push(r => r[c] != null); return this; }
+      if (op === 'in') { const s = String(v).replace(/^\(|\)$/g, '').split(',').map(x => x.replace(/^"|"$/g, '')); this.f.push(r => !s.includes(String(r[c]))); return this; }
+      if (op === 'eq') { this.f.push(r => String(r[c]) !== String(v)); return this; }
+      throw new Error('fake not(): only is null / in / eq');
+    }
     or(expr) { this.f.push(orTest(expr)); return this; }
     contains(c, arr) { this.f.push(r => Array.isArray(r[c]) && arr.every(x => r[c].includes(x))); return this; }
     ilike(c, pat) { const rx = new RegExp('^' + String(pat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', 'i'); this.f.push(r => r[c] != null && rx.test(String(r[c]))); return this; }

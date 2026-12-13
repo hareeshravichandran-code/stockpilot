@@ -144,7 +144,7 @@ describe('rules made for events that have none', () => {
     assert.equal(rules[0].merchant_pattern, null, 'encrypted payee: no readable words');
     assert.deepEqual(rules[0].pattern_tok, ['tANTH', 'tCLAU'], 'the payee fingerprints every payment shares');
     assert.ok(rules[0].id, 'database gives the rule an id');
-    assert.equal(rules[0].category_id, 'p_membership', 'event got the default category for its type');
+    assert.equal(rules[0].category_id, 'p_subs', 'event got the default category for its type');
     assert.equal(rows('recurring_events')[0].rules_seeded, true);
     assert.ok(rows('event_payments').some(p => p.period === DUE && p.match_source === 'rule'), 'the new payment was settled by that rule');
   });

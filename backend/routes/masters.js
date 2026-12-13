@@ -885,7 +885,7 @@ router.get('/month', requireAuth, async (req, res) => {
     const startMs = Date.UTC(y, mo - 1, 1) - 330 * 60000, endMs = Date.UTC(y, mo, 1) - 330 * 60000;   // IST month
     const { buildCalendar } = require('./household');
     const [txns, { data: masters }, cal, { data: divs }] = await Promise.all([
-      allRows(() => supabase.from('expense_transactions').select('id, amount, type, merchant, description, sms_body, date_time, category_id, master_id, signals, merchant_tok')
+      allRows(() => supabase.from('expense_transactions').select('id, amount, type, merchant, description, sms_body, date_time, category_id, master_id, signals, merchant_tok, sms_sender, reference_no, payment_type, dup_state')
         .eq('user_id', uid).eq('is_deleted', false).gte('date_time', startMs).lt('date_time', endMs).order('date_time', { ascending: true }).order('id'), 5000),
       supabase.from('money_masters').select('id, kind, subtype, title').eq('owner_id', uid),
       buildCalendar(uid, from, to),
@@ -893,7 +893,11 @@ router.get('/month', requireAuth, async (req, res) => {
     ]);
     const mById = Object.fromEntries((masters || []).map(x => [x.id, x]));
     const istDate = (ms) => new Date(Number(ms) + 330 * 60000).toISOString().slice(0, 10);
-    const flow = (txns || []).filter(t => !NON_SPEND.includes(t.category_id)).map(t => {
+    // A bank's repeated SMS for one payment shows once (same rule as Money flow's totals)
+    const sorted = (txns || []).map(t => ({ ...t })).sort((a, b) => Number(a.date_time) - Number(b.date_time));
+    require('../services/moneyflow').markDuplicates(sorted);
+    const repeatIds = new Set(sorted.filter(t => t._skip === 'duplicate').map(t => t.id));
+    const flow = (txns || []).filter(t => !NON_SPEND.includes(t.category_id) && !repeatIds.has(t.id)).map(t => {
       const mm = t.master_id ? mById[t.master_id] : null;
       return { id: t.id, date: istDate(t.date_time), dir: t.type === 'CREDIT' ? 'in' : 'out', amount: num(t.amount),
         title: (() => { const v = t.merchant || t.description || null; return v == null ? null : isEncV(v) ? v : String(v).slice(0, 60); })(),
@@ -931,7 +935,7 @@ router.get('/month', requireAuth, async (req, res) => {
     events.sort((a, b) => a.date.localeCompare(b.date));
     const totals = { income: 0, expense: 0 };
     for (const f of flow) { if (f.dir === 'in') { if (f.kind !== 'refund') totals.income += f.amount || 0; } else totals.expense += f.amount || 0; }
-    res.json({ month: m, from, to, days, today, flow, events, totals });
+    res.json({ month: m, from, to, days, today, flow, events, totals, repeats: repeatIds.size });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
