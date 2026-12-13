@@ -223,7 +223,7 @@ function insurerWords(name) {
 }
 
 /** Category an event's payments go to when the user hasn't picked one (ids from the app's category list). */
-const DEFAULT_CAT = { card_due: 'cc_bill', emi: 'p_loans', subscription: 'p_membership', sip: 'mf_sip', rd_instalment: 'rd', premium: 'p_insurance',
+const DEFAULT_CAT = { card_due: 'cc_bill', emi: 'p_loans', subscription: 'p_subs', sip: 'mf_sip', rd_instalment: 'rd', premium: 'p_insurance',
   salary: 'salary', income: 'p_salary', bill: 'utilities', rent: 'rent_house', school_fee: 'school_fees', property_tax: 'p_home' };
 
 /**
@@ -358,7 +358,7 @@ async function ensureLoanEvents(uid) {
   let made = 0;
   for (const b of live) {
     if (known.has(String(b.id))) continue;
-    const title = isEnc(b.name) ? b.name : `${String(b.name || 'Loan').slice(0, 140)} EMI`;
+    const title = isEnc(b.name) || /\bemi\s*$/i.test(String(b.name || '')) ? b.name : `${String(b.name || 'Loan').slice(0, 140)} EMI`;  // never "Home Loan EMI EMI"
     const row = await lockRow(uid, { owner_id: uid, master_table: 'bp_buckets', master_id: String(b.id), kind: 'emi', title, amount: num(b.target_amount) || null,
       frequency: 'monthly', due_day: Math.min(31, Math.max(1, Number(b.recurrence_day))), end_date: b.target_date && b.target_date > todayStr() ? b.target_date : null, remind_days: 3, direction: 'out',
       category_id: DEFAULT_CAT.emi, amount_mode: 'about', source: 'loan', status: 'proposed' }, { texts: ['title', 'notes'] });

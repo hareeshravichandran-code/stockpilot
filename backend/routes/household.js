@@ -156,6 +156,29 @@ function crud(table, spec, opts = {}) {
 }
 
 // Members need their own GET (auto self, de-duplication) and a guard on deleting yourself
+// ── Family payments feed (K-222): the phone notifies "Meera spent ₹1,200 · Food" ──
+// Payments of the other people in my family group since a time. Payee and SMS text are left out:
+// they are encrypted with that person's own key. Amount, category and time only.
+router.get('/family-feed', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.id;
+    const scope = await familyScope(uid, req);
+    const others = scope.ids.filter(id => id !== uid);
+    const since = Math.max(Number(req.query.since) || 0, Date.now() - 3 * DAY);
+    if (!others.length) return res.json({ items: [], members: 0 });
+    const { data } = await supabase.from('expense_transactions').select('id, user_id, amount, type, category_id, date_time')
+      .in('user_id', others).eq('is_deleted', false).eq('type', 'DEBIT').gt('date_time', since).order('date_time', { ascending: true }).range(0, 49);
+    const ids = [...new Set((data || []).map(t => t.category_id).filter(Boolean))];
+    const { data: cats } = ids.length ? await supabase.from('expense_categories').select('id, name, icon').in('id', ids) : { data: [] };
+    const catBy = Object.fromEntries((cats || []).map(c => [c.id, c]));
+    res.json({
+      members: others.length,
+      items: (data || []).map(t => ({ id: t.id, member: firstName(scope.users[t.user_id]), amount: num(t.amount), date_time: Number(t.date_time),
+        category: t.category_id && catBy[t.category_id] ? `${catBy[t.category_id].icon && !/^[a-z_]+$/.test(catBy[t.category_id].icon) ? catBy[t.category_id].icon + ' ' : ''}${catBy[t.category_id].name}` : null })),
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.get('/members', requireAuth, async (req, res) => {
   try { res.json({ items: await loadMembers(req.user.id, await familyScope(req.user.id, req)) }); }
   catch (e) { res.status(500).json({ error: e.message }); }
@@ -296,7 +319,7 @@ async function buildCalendar(uid, from, to, req = null, opts = {}) {
     const base = { module: b.is_emi ? 'loans' : 'goals', ref: b.id, member_ids: om ? [om.id] : [] };
     if (b.recurrence === 'monthly' && b.recurrence_day) {
       const t0 = parse(from); const start = ymd(new Date(Date.UTC(t0.getUTCFullYear(), t0.getUTCMonth(), Math.min(28, b.recurrence_day))));
-      for (const d of occurrences(start, 'monthly', from, to, 24)) push({ ...base, kind: b.is_emi ? 'emi' : 'goal_due', date: d, title: b.is_emi ? `${b.name} EMI` : b.name, amount: num(b.target_amount) || null });
+      for (const d of occurrences(start, 'monthly', from, to, 24)) push({ ...base, kind: b.is_emi ? 'emi' : 'goal_due', date: d, title: b.is_emi && !/\bemi\s*$/i.test(String(b.name || '')) && !String(b.name || '').startsWith('ev1:') ? `${b.name} EMI` : b.name, amount: num(b.target_amount) || null });
     } else if (b.recurrence === 'yearly' && b.recurrence_month) {
       const y0 = parse(from).getUTCFullYear();
       const start = `${y0}-${String(b.recurrence_month).padStart(2, '0')}-${String(Math.min(28, b.recurrence_day || 1)).padStart(2, '0')}`;
